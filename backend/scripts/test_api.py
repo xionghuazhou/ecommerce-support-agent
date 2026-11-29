@@ -3,6 +3,7 @@
 
 用法（服务启动后，在 backend 目录下）：
     python scripts/test_api.py
+    python scripts/test_api.py --policy-only  # 离线政策问答评估
 """
 import json
 import sys
@@ -14,6 +15,54 @@ BASE = 'http://127.0.0.1:8000'
 
 def divider(title: str):
     print(f'\n{"=" * 60}\n【{title}】\n{"=" * 60}')
+
+
+POLICY_QUESTIONS = (
+    "退款政策是什么？",
+    "退货流程是什么？",
+    "换货和退款有哪些条件？",
+)
+POLICY_TEXT = "订单签收后7天内可退货，退款在3个工作日内处理。"
+
+
+async def check_policy_questions():
+    """运行真实意图路由和 RAG，使用合成知识库，无需服务或 API 密钥。"""
+    from pathlib import Path
+    from unittest.mock import AsyncMock, patch
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from app.agents.customer_agent import CustomerServiceAgent
+    from app.services.intent_service import intent_service
+    from app.services.rag_service import rag_service
+    from app.services.sentiment_service import SentimentType, sentiment_service
+
+    synthetic_hit = {
+        "score": 0.90,
+        "category": "售后政策",
+        "question": "退换货规则",
+        "answer": POLICY_TEXT,
+    }
+    agent = CustomerServiceAgent(db=None, session_id="policy-smoke")
+    with (
+        patch.object(
+            sentiment_service, "analyze", new=AsyncMock(return_value=(SentimentType.NEUTRAL, 0.0))
+        ),
+        patch.object(intent_service, "_semantic_match", new=AsyncMock(return_value=None)),
+        patch.object(intent_service, "_llm_understand", new=AsyncMock(return_value=None)),
+        patch.object(rag_service, "search", new=AsyncMock(return_value=[synthetic_hit])) as search,
+        patch.object(
+            agent, "_handle_tool", new=AsyncMock(side_effect=AssertionError("政策问答调用了动作工具"))
+        ) as action,
+    ):
+        for question in POLICY_QUESTIONS:
+            result = await agent.process_message(question)
+            assert result["intent"].handler_type == "rag", question
+            assert [event["tool"] for event in result["tool_trace"]] == ["search_knowledge"], question
+            assert result["response"] == POLICY_TEXT, question
+            search.assert_awaited_with(question)
+            print(f"✅ {question} RAG 路由，保留 7 天和 3 个工作日，未调用动作工具")
+        action.assert_not_awaited()
+    print(f"✅ 政策问答评估通过：{len(POLICY_QUESTIONS)} 个问题")
 
 
 def main():
@@ -87,7 +136,12 @@ def main():
 
 if __name__ == '__main__':
     try:
-        main()
+        if sys.argv[1:] == ['--policy-only']:
+            import asyncio
+
+            asyncio.run(check_policy_questions())
+        else:
+            main()
     except httpx.HTTPError as e:
         print(f'❌ 请求失败: {e}')
         if e.response is not None:
