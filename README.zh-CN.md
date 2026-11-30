@@ -14,6 +14,9 @@
 
 [English](README.md) | **简体中文**
 
+**▶ [在线体验 Demo — 无需 API Key](https://ecommerce-support-demo-reg0.zai.site/)**  
+*仅使用演示数据，不会修改真实支付、退款或物流。*
+
 <img src="docs/images/chat-order-query.png" alt="Order query with intent, sentiment and tool call" width="800">
 
 *真实订单查询对话：展示意图、情感和 query_order 工具调用。*
