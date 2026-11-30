@@ -14,6 +14,9 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
+**▶ [Try the live demo — no API key required](https://ecommerce-support-demo-reg0.zai.site/)**  
+*Demo data only; no real payments, refunds or logistics are modified.*
+
 <img src="docs/images/chat-order-query.png" alt="Order query with intent, sentiment and tool call" width="800">
 
 *A real order-query conversation showing intent, sentiment and the query_order tool call.*
