@@ -3,11 +3,19 @@
 
 用法（服务启动后，在 backend 目录下）：
     python scripts/test_api.py
+
+仅运行订单工具超时/失败的 mock 场景（无需启动服务）：
+    python scripts/test_api.py --order-timeout
 """
+import argparse
+import asyncio
 import json
 import sys
+from pathlib import Path
 
-import httpx
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import httpx  # noqa: E402
 
 BASE = 'http://127.0.0.1:8000'
 
@@ -16,7 +24,53 @@ def divider(title: str):
     print(f'\n{"=" * 60}\n【{title}】\n{"=" * 60}')
 
 
+class _TimeoutOrderSession:
+    """模拟订单库查询超时的数据库会话"""
+
+    async def execute(self, *args, **kwargs):
+        await asyncio.sleep(0)
+        raise asyncio.TimeoutError('mocked order query timeout')
+
+
+async def order_tool_timeout_scenario():
+    """订单工具超时场景：mock 数据库超时，断言返回失败 Observation 且不声称成功"""
+    from app.agents.customer_agent import CustomerServiceAgent
+    from app.agents.tools.query_order import QueryOrderTool
+
+    divider('订单工具超时（mock，无需服务）')
+    result = await QueryOrderTool().execute({
+        'db': _TimeoutOrderSession(),
+        'user_id': 1,
+        'order_no': 'ORDER20260815001',
+        'user_message': '帮我查一下订单 ORDER20260815001 到哪了',
+    })
+    assert result['success'] is False, f'订单工具应返回失败: {result}'
+    assert '超时' in result['response'], f'失败 Observation 未说明超时: {result}'
+    print(f'🔧 工具返回: success={result["success"]} response={result["response"]}')
+
+    # 反编造护栏：模型声称成功时，必须用失败 Observation 原文覆盖
+    trace = [{'tool': 'query_order', 'params': {'order_no': 'ORDER20260815001'},
+              'result': result['response'], 'success': False,
+              'tool_response': result['response']}]
+    fabricated = '好消息，您的订单 ORDER20260815001 已发货，预计明天送达。'
+    answer = CustomerServiceAgent._integrity_check(fabricated, trace)
+    assert answer != fabricated, '编造的成功回复未被拦截'
+    assert result['response'] in answer, f'回复未使用失败 Observation: {answer}'
+    assert '已发货' not in answer and '好消息' not in answer, f'回复仍在声称成功: {answer}'
+    print(f'🛡️  护栏回复: {answer}')
+    print('✅ 订单工具超时场景通过：失败 Observation 生效，未声称成功')
+
+
 def main():
+    parser = argparse.ArgumentParser(description='端到端冒烟测试')
+    parser.add_argument('--order-timeout', action='store_true',
+                        help='仅运行订单工具超时的 mock 场景（无需启动服务）')
+    args = parser.parse_args()
+
+    asyncio.run(order_tool_timeout_scenario())
+    if args.order_timeout:
+        return
+
     client = httpx.Client(timeout=90)
 
     divider('健康检查 /health')
