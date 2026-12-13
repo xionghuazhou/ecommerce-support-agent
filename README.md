@@ -99,6 +99,9 @@ Open **http://127.0.0.1:8000/** — chat UI and API docs (`/docs`) on the same p
 ```bash
 # With the server running, in another terminal:
 python scripts/test_api.py       # 6 end-to-end conversation scenarios
+
+# Order-tool timeout/failure scenario only (mocked, no server needed):
+python scripts/test_api.py --order-timeout
 ```
 
 ## 💬 Demo Conversations

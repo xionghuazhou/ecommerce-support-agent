@@ -1,4 +1,5 @@
 # backend/app/agents/tools/query_order.py
+import asyncio
 from typing import Dict, Any, List
 
 from sqlalchemy import select
@@ -9,6 +10,9 @@ from app.models.order import Order
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+# 订单库查询超时（秒）：数据库无响应时返回失败 Observation，而不是让 ReAct 循环一直挂起
+ORDER_QUERY_TIMEOUT_SECONDS = 10.0
 
 STATUS_NAMES = {
     'pending_payment': '待支付',
@@ -85,7 +89,10 @@ class QueryOrderTool(BaseTool):
             order_no = sanitize_order_no(params.get('order_no'), params.get('user_message', ''))
 
             if order_no:
-                result = await db.execute(select(Order).where(Order.order_no == order_no.upper()))
+                result = await asyncio.wait_for(
+                    db.execute(select(Order).where(Order.order_no == order_no.upper())),
+                    timeout=ORDER_QUERY_TIMEOUT_SECONDS,
+                )
                 order = result.scalar_one_or_none()
                 if not order:
                     return {
@@ -116,8 +123,11 @@ class QueryOrderTool(BaseTool):
             # 无订单号：返回该用户最近订单列表
             if not user_id:
                 return {'success': False, 'response': '请提供订单号，或先登录后查询名下订单。', 'data': {}}
-            result = await db.execute(
-                select(Order).where(Order.user_id == user_id).order_by(Order.created_at.desc()).limit(5)
+            result = await asyncio.wait_for(
+                db.execute(
+                    select(Order).where(Order.user_id == user_id).order_by(Order.created_at.desc()).limit(5)
+                ),
+                timeout=ORDER_QUERY_TIMEOUT_SECONDS,
             )
             orders: List[Order] = result.scalars().all()
             if not orders:
@@ -125,6 +135,9 @@ class QueryOrderTool(BaseTool):
             text = f'您最近 {len(orders)} 笔订单：\n\n' + '\n\n'.join(format_order(o, detail=False) for o in orders)
             return {'success': True, 'response': text,
                     'data': {'orders': [{'order_no': o.order_no, 'status': o.status} for o in orders]}}
+        except asyncio.TimeoutError:
+            logger.error(f'订单查询超时（>{ORDER_QUERY_TIMEOUT_SECONDS}s）')
+            return {'success': False, 'response': '订单查询出现异常（超时），请稍后重试', 'data': {}}
         except Exception as e:
             logger.error(f'订单查询失败: {e}')
             return {'success': False, 'response': '订单查询出现异常，请稍后重试', 'data': {}}
